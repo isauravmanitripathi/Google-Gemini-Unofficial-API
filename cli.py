@@ -18,6 +18,7 @@ from gemini_webapi import GeminiClient, logger, set_log_level  # noqa: E402
 from gemini_webapi.constants import Model  # noqa: E402
 from gemini_webapi.exceptions import AuthError  # noqa: E402
 from gemini_webapi.types.image import GeneratedImage, WebImage  # noqa: E402
+from gemini_webapi.utils.load_browser_cookies import HAS_BC3, load_browser_cookies  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # region - Cookie helpers
@@ -155,9 +156,22 @@ def _build_client(args):
     psid = json_cookies.get("__Secure-1PSID") or os.getenv("GEMINI_SECURE_1PSID")
     psidts = json_cookies.get("__Secure-1PSIDTS") or os.getenv("GEMINI_SECURE_1PSIDTS")
 
+    # Auto-fetch from browser if cookies not provided via file or env vars
+    if not psid and HAS_BC3:
+        browser_cookies = load_browser_cookies(domain_name="google.com", verbose=False)
+        for browser_name, cookie_list in browser_cookies.items():
+            cookie_map = {c["name"]: c["value"] for c in cookie_list}
+            found_psid = cookie_map.get("__Secure-1PSID")
+            if found_psid:
+                psid = found_psid
+                psidts = psidts or cookie_map.get("__Secure-1PSIDTS", "")
+                logger.info(f"Auto-loaded cookies from {browser_name}.")
+                break
+
     if not psid:
         raise SystemExit(
-            "Missing __Secure-1PSID. Export from browser via --cookies-json."
+            "Missing __Secure-1PSID. Make sure you are logged into gemini.google.com "
+            "in your browser, or export cookies via --cookies-json."
         )
     if not psidts:
         logger.warning("__Secure-1PSIDTS not found.")

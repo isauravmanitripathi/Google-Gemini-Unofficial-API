@@ -53,11 +53,92 @@ def log_error(msg: str):
     print(f"[{get_timestamp()}] [ERROR] \033[91m{msg}\033[0m", file=sys.stderr)
 
 
+def simplify_prompt_text(prompt: str) -> str:
+    """Dynamically simplifies book prompts by stripping textbook meta-descriptions and enforcing a clean, minimalist style."""
+    cleaned = prompt.strip()
+    
+    # Common verbose starts to strip out
+    intros = [
+        r"^Create a publication-quality vector architecture diagram for a technical textbook\.\s*(Show)?",
+        r"^Design a clean textbook flowchart illustrating\s*(a)?",
+        r"^Create a clean textbook-quality vector schematic comparing\s*(a)?",
+        r"^Design a professional textbook comparison diagram of\s*(a)?",
+        r"^Design a professional textbook-style governance flowchart in clean vector art,\s*",
+        r"^Create a publication-quality vector infographic, textbook style,\s*",
+        r"^Design a clean technical architecture diagram for a textbook, vector-based, white background\.\s*(Depict)?",
+        r"^Create a publication-quality technical architecture diagram in clean vector style for a textbook\.\s*(Show)?",
+        r"^Create a publication-quality technical comparison matrix in clean vector style, textbook aesthetic,\s*",
+        r"^Design a clean technical flowchart in textbook style showing\s*(how)?",
+        r"^Design a professional technical comparison diagram in clean vector-art style\s*",
+        r"^Create a clean publication-quality technical diagram in vector style,\s*",
+        r"^Design a clean technical comparison diagram in vector style,\s*",
+        r"^Create a publication-quality technical architecture diagram in clean vector style on a white background,\s*",
+        r"^Design a professional textbook-style flowchart illustrating\s*(a)?",
+        r"^Create a publication-quality vector technical diagram for a textbook chapter on\s*(a)?",
+        r"^Create a publication-quality technical textbook diagram illustrating\s*(a)?",
+        r"^Design a clean technical flowchart for a machine-learning textbook section\.\s*",
+        r"^Design a professional schematic explaining\s*(a)?",
+        r"^Design a publication-quality technical diagram in clean vector style,\s*",
+        r"^Generate a professional technical architecture diagram in vector style showing\s*(a)?",
+        r"^Create a clean publication-quality vector infographic in textbook style,\s*",
+        r"^Design a professional technical comparison chart in vector style comparing\s*(a)?",
+        r"^Create a publication-quality technical architecture diagram in clean vector style, white background, professional textbook aesthetics\.\s*(Show)?",
+        r"^Design a clean technical flowchart in vector textbook style showing\s*(how)?",
+        r"^Create a publication-quality technical vector diagram, clean textbook style,\s*",
+        r"^Generate a clean, publication-quality architecture diagram of\s*(a)?",
+        r"^Create a professional technical architecture comparison diagram in vector style for a textbook chapter on\s*(a)?",
+        r"^Design a publication-quality vector infographic for a technical textbook,\s*",
+        r"^Create a clean technical textbook flowchart in vector style,\s*",
+        r"^Design a professional comparative architecture diagram, publication-quality vector art,\s*",
+        r"^Create a clean publication-quality vector diagram for a technical textbook\.\s*(Show)?",
+        r"^Design a clean technical comparison chart in vector style for a machine-learning textbook\.\s*(Show)?",
+        r"^Create a publication-quality technical textbook diagram in clean vector style,\s*",
+        r"^Generate a professional vector-style diagram explaining\s*(a)?",
+        r"^Design a publication-quality textbook schematic, vector-style,\s*"
+    ]
+    
+    for intro in intros:
+        match = re.match(intro, cleaned, re.IGNORECASE)
+        if match:
+            cleaned = cleaned[match.end():].strip()
+            if cleaned:
+                cleaned = cleaned[0].upper() + cleaned[1:]
+            break
+            
+    if cleaned != prompt.strip():
+        cleaned = "Simple vector diagram showing: " + cleaned
+
+    # Split into sentences and drop verbose styling/aesthetic meta-sentences
+    sentences = re.split(r'(?<=\.)\s+', cleaned)
+    filtered_sentences = []
+    
+    for sent in sentences:
+        low = sent.lower()
+        if any(w in low for w in [
+            "publication-quality", "textbook illustration", "academic style", 
+            "textbook aesthetic", "restrained palette", "crisp typography",
+            "straight connector arrows", "schematic style", "no 3d", 
+            "no decorative", "no photorealism", "no clutter", "flat design",
+            "computer science textbook styling", "sans-serif", "subtle color"
+        ]):
+            continue
+        filtered_sentences.append(sent)
+        
+    cleaned = " ".join(filtered_sentences).strip()
+    
+    if not cleaned.endswith("."):
+        cleaned += "."
+    cleaned += " Simple minimalist vector style, clean white background."
+    
+    return cleaned
+
+
 class ImageGeneratorApp:
-    def __init__(self, target_dir: str, log_file: str, num_workers: int):
+    def __init__(self, target_dir: str, log_file: str, num_workers: int, simple_mode: bool = False):
         self.target_dir = Path(target_dir).resolve()
         self.log_file = Path(log_file).resolve()
         self.num_workers = num_workers
+        self.simple_mode = simple_mode
         self.completed_keys: Set[Tuple[str, str]] = set()
         self.session_mappings: Dict[int, List[Any]] = {}
         self.file_locks: Dict[Path, asyncio.Lock] = {}
@@ -209,11 +290,14 @@ class ImageGeneratorApp:
 
             md_path = p["md_path"]
             rel_md_path = p["rel_md_path"]
-            prompt = p["prompt"]
+            raw_prompt = p["prompt"]
             image_path = p["image_path"]
             caption = p["caption"]
             full_image_tag = p["full_image_tag"]
             
+            # Apply dynamic simplification if simple mode is active
+            prompt = simplify_prompt_text(raw_prompt) if self.simple_mode else raw_prompt
+
             abs_image_path = md_path.parent / image_path
             image_dir = abs_image_path.parent
             image_filename = abs_image_path.name
@@ -275,7 +359,7 @@ class ImageGeneratorApp:
                             log_success(f"Worker {worker_id}: Saved {abs_image_path.name} ({file_size} bytes)")
                             
                             # Log success in JSONL
-                            self.log_image_generation(rel_md_path, image_path, prompt, "success")
+                            self.log_image_generation(rel_md_path, image_path, raw_prompt, "success")
                             self.completed_keys.add(key)
 
                             # Update log with the latest session metadata state for this worker
@@ -299,7 +383,7 @@ class ImageGeneratorApp:
 
             if not success:
                 log_error(f"Worker {worker_id}: All {max_attempts} attempts failed for {image_filename}. Logging failure and moving to next task.")
-                self.log_image_generation(rel_md_path, image_path, prompt, "failed", last_error)
+                self.log_image_generation(rel_md_path, image_path, raw_prompt, "failed", last_error)
 
             queue.task_done()
 
@@ -446,6 +530,7 @@ class ImageGeneratorApp:
         print(f"Remaining / Queued:  \033[93m{remaining}\033[0m")
         print(f"Parallel Workers:    {self.num_workers}")
         print(f"Max Attempts Per Image: 4 (3 in same chat, 4th in new chat)")
+        print(f"Simple Mode Active:  {self.simple_mode}")
         if self.session_mappings:
             print(f"Active Chat Windows Mapped: {list(self.session_mappings.keys())}")
         print("="*50)
@@ -482,6 +567,11 @@ def main():
         action="store_true",
         help="Query and print your Gemini usage metrics/quotas and exit."
     )
+    parser.add_argument(
+        "--simple",
+        action="store_true",
+        help="Simplify image prompts dynamically to generate cleaner, less complex visuals."
+    )
 
     args = parser.parse_args()
 
@@ -512,8 +602,12 @@ def main():
                     lim = meter.get("limit")
                     reset = meter.get("reset_time")
                     
-                    if feature == 44973:
+                    if feature == 44937:
                         feature_name = "Premium/Image Generation"
+                        use_str = f"{use * 100:.2f}% used" if isinstance(use, (int, float)) else str(use)
+                        lim_str = f"Max capacity group {lim}"
+                    elif feature == 2363:
+                        feature_name = "General Quota"
                         use_str = f"{use * 100:.2f}% used" if isinstance(use, (int, float)) else str(use)
                         lim_str = f"Max capacity group {lim}"
                     else:
@@ -533,7 +627,7 @@ def main():
         asyncio.run(show_usage())
         sys.exit(0)
 
-    app = ImageGeneratorApp(target_dir=args.folder, log_file=args.log, num_workers=args.workers)
+    app = ImageGeneratorApp(target_dir=args.folder, log_file=args.log, num_workers=args.workers, simple_mode=args.simple)
 
     if args.stats:
         app.print_stats()
